@@ -18,7 +18,7 @@ RUN mkdir -p /out/licenses/go && cp LICENSE /out/licenses/ && cp /usr/local/go/L
     find vendor -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' -o -iname 'PATENTS*' \) \
         ! -name '*.go' -exec cp --parents {} /out/licenses/ \;
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/realtime /realtime
 COPY --from=build /out/licenses /licenses
 EXPOSE 8003
