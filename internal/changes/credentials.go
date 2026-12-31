@@ -20,6 +20,9 @@ const (
 	// check that found it so. It bounds what is sent after a session ended, whatever happens to
 	// the checks: a notification that got lost cannot extend it, since there is none.
 	confirmationLifetime = 4 * time.Second
+	// expiryInterval separates two looks at what is too old. The checks cannot do it alone: one
+	// that hangs may end just before the 4 seconds, and the next one 2 seconds after them.
+	expiryInterval = 500 * time.Millisecond
 )
 
 // Why a connection must be closed, given by EndReason.
@@ -151,14 +154,31 @@ func NewCredentialWatch(hub *Hub, checker CredentialChecker, now func() time.Tim
 
 // Run checks until ctx ends.
 func (watch *CredentialWatch) Run(ctx context.Context) {
-	ticker := time.NewTicker(credentialCheckInterval)
+	var expiry sync.WaitGroup
+	expiry.Go(func() { every(ctx, expiryInterval, watch.expire) })
+	every(ctx, credentialCheckInterval, func() { watch.Check(ctx) })
+	expiry.Wait()
+}
+
+func every(ctx context.Context, interval time.Duration, do func()) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			watch.Check(ctx)
+			do()
+		}
+	}
+}
+
+// expire ends the connections whose last successful check is too old, while another one may still
+// wait for its answer.
+func (watch *CredentialWatch) expire() {
+	for _, session := range watch.hub.openSessions() {
+		if current := session.confirmation.Load(); current != nil && !current.isFresh(watch.now()) {
+			session.endIfUnder(current, ErrSessionUnchecked)
 		}
 	}
 }
