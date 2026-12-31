@@ -119,6 +119,7 @@ The page of a server-rendered application has no access token. Its application a
 - When the last successful check began 4 seconds ago or more, the connection is closed with code **1013**: connect again later. The messages still queued for it are dropped.
 - **Nothing protected is sent more than 5 seconds after the session ended**, even to a client that reads slowly.
 - Send a new token before the old one expires. The same page loses nothing by it. Without one, the connection goes back to its API key's role, as with an access token.
+- The token that an edge function gets for the call of such an application (claim `delegated`) is refused: it names no session to follow.
 - A page that sends the token of another session, or signs out, may get `changes_missed`: messages still queued under the previous session were dropped.
 - The token goes in the `auth` message only. The gateway refuses it on the handshake and on every other service.
 

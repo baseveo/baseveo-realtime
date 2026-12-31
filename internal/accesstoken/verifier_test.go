@@ -113,6 +113,7 @@ func TestVerifyRejectsTokensWithWrongClaims(t *testing.T) {
 		{name: "other audience", claim: "aud", value: "service"},
 		{name: "expired", claim: "exp", value: now.Unix()},
 		{name: "no subject", claim: "sub", value: ""},
+		{name: "given to an edge function", claim: "delegated", value: true},
 	}
 	key := signingKey(t, 1)
 	for _, test := range tests {
