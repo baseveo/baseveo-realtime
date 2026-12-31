@@ -47,8 +47,8 @@ type Catalog struct {
 	// checks run there as the caller, with the project's policies, and a RESET ROLE in them
 	// stops at it.
 	requests *pgxpool.Pool
-	// service connects as the owner, for the service's own catalog reads, which run no
-	// project SQL.
+	// service connects as the owner, for the service's own catalog reads. A value of a project's
+	// type never goes there: a domain's constraint or a cast is code of the project.
 	service          *pgxpool.Pool
 	schema           string
 	statementTimeout time.Duration
@@ -205,11 +205,19 @@ func (catalog *Catalog) KeyRecord(ctx context.Context, table changes.TableInfo, 
 		pairs = append(pairs, keyPair(table, column.Name, len(arguments)))
 	}
 	var record json.RawMessage
-	err := catalog.service.QueryRow(ctx, "SELECT jsonb_build_object("+strings.Join(pairs, ", ")+")", arguments...).Scan(&record)
+	err := catalog.convert(ctx, "SELECT jsonb_build_object("+strings.Join(pairs, ", ")+")", arguments, &record)
 	if err != nil {
 		return nil, fmt.Errorf("build key record: %w", err)
 	}
 	return record, nil
+}
+
+// convert reads values of the project's types, without any table. It runs with the rights that the
+// project gives its own servers, and never with those of this service.
+func (catalog *Catalog) convert(ctx context.Context, statement string, arguments []any, result any) error {
+	return callerrole.Run(ctx, catalog.requests, callerrole.Caller{Role: callerrole.Service}, catalog.statementTimeout, func(transaction pgx.Tx) error {
+		return transaction.QueryRow(ctx, statement, arguments...).Scan(result)
+	})
 }
 
 // CheckFilter runs the comparison on the filter's own values, as caller, as Row will run it.
@@ -256,7 +264,7 @@ func (catalog *Catalog) Matches(ctx context.Context, table changes.TableInfo, fi
 		conditions = append(conditions, values.compare(table, left, filter))
 	}
 	var matches bool
-	err := catalog.service.QueryRow(ctx, "SELECT coalesce("+strings.Join(conditions, " AND ")+", false)", values...).Scan(&matches)
+	err := catalog.convert(ctx, "SELECT coalesce("+strings.Join(conditions, " AND ")+", false)", values, &matches)
 	switch {
 	case isRefusal(err):
 		return false, nil

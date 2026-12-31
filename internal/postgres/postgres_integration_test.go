@@ -261,6 +261,25 @@ func TestKeyRecordTypesTheValues(t *testing.T) {
 	assert.JSONEq(t, `{"id":"1"}`, string(record))
 }
 
+func TestTheCodeOfATypeNeverRunsAsTheService(t *testing.T) {
+	_, pool, catalog := setUp(t)
+	_, err := pool.Exec(t.Context(), `
+		CREATE FUNCTION realtime_tests.asked_by_a_request(text) RETURNS boolean LANGUAGE sql AS $$ SELECT current_user = 'service_role' $$;
+		CREATE DOMAIN realtime_tests.code AS text CHECK (realtime_tests.asked_by_a_request(VALUE));
+		CREATE TABLE realtime_tests.coded (code realtime_tests.code PRIMARY KEY);
+		ALTER PUBLICATION baseveo_realtime ADD TABLE realtime_tests.coded`)
+	require.NoError(t, err)
+	table, err := catalog.Describe(t.Context(), "coded")
+	require.NoError(t, err)
+
+	record, err := catalog.KeyRecord(t.Context(), table, []changes.Column{{Name: "code", Value: "a"}})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"code":"a"}`, string(record))
+	matches, err := catalog.Matches(t.Context(), table, []changes.Filter{filterOf("code", changes.Equal, "a")}, map[string]string{"code": "a"})
+	require.NoError(t, err)
+	assert.True(t, matches)
+}
+
 func TestMatchesComparesAsTheColumnType(t *testing.T) {
 	tests := []struct {
 		name  string
