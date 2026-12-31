@@ -3,7 +3,9 @@ package changes
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -17,6 +19,8 @@ import (
 type fakeCredentials struct {
 	clock    *fakeClock
 	duration time.Duration
+	// hang leaves the checks without an answer.
+	hang atomic.Bool
 
 	mutex sync.Mutex
 	open  map[string]bool
@@ -24,7 +28,11 @@ type fakeCredentials struct {
 	asked [][]string
 }
 
-func (credentials *fakeCredentials) OpenCredentials(_ context.Context, ids []string) (map[string]bool, error) {
+func (credentials *fakeCredentials) OpenCredentials(ctx context.Context, ids []string) (map[string]bool, error) {
+	if credentials.hang.Load() {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	credentials.mutex.Lock()
 	defer credentials.mutex.Unlock()
 	credentials.asked = append(credentials.asked, ids)
@@ -338,4 +346,27 @@ func TestTheWatchChecksUntilItIsStopped(t *testing.T) {
 	}
 	cancel()
 	<-stopped
+}
+
+// A check that hangs ends just before the last success is too old: the next one, which hangs too,
+// must not be what the pages wait for.
+func TestAnOutageWithoutAnAnswerClosesThePagesWithinFiveSeconds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pages := newPages()
+		ctx, cancel := context.WithCancel(t.Context())
+		var running sync.WaitGroup
+		running.Go(func() { every(ctx, 10*time.Millisecond, func() { pages.advance(10 * time.Millisecond) }) })
+		running.Go(func() { pages.watch.Run(ctx) })
+		time.Sleep(55 * time.Millisecond)
+		session := pages.open("token-a")
+		lostAt := time.Now()
+		pages.credentials.hang.Store(true)
+
+		<-session.Ended().Done()
+
+		assert.Less(t, time.Since(lostAt), 5*time.Second)
+		require.ErrorIs(t, session.EndReason(), ErrSessionUnchecked)
+		cancel()
+		running.Wait()
+	})
 }
