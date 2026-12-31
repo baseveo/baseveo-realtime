@@ -56,6 +56,8 @@ type claims struct {
 	UserMetadata json.RawMessage `json:"user_metadata"`
 	AppMetadata  json.RawMessage `json:"app_metadata"`
 	CredentialID string          `json:"credential_id"`
+	// Delegated marks the token of an edge function called from the session of an application.
+	Delegated bool `json:"delegated"`
 	jwt.RegisteredClaims
 	// all is the whole payload, which policies read through baseveo.jwt().
 	all json.RawMessage
@@ -84,6 +86,10 @@ func (verifier *Verifier) Verify(value string) (changes.SignedIn, error) {
 			return changes.SignedIn{}, fmt.Errorf("%w: %w: %w", ErrInvalidToken, changes.ErrTokenExpired, err)
 		}
 		return changes.SignedIn{}, fmt.Errorf("%w: %w", ErrInvalidToken, err)
+	}
+	if verified.Delegated {
+		// It names no credential to watch, so its connection would outlive the session.
+		return changes.SignedIn{}, fmt.Errorf("%w: the token of an edge function opens no connection", ErrInvalidToken)
 	}
 	credentialID := ""
 	if !slices.Contains(verified.Audience, Audience) {
